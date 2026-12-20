@@ -1,4 +1,4 @@
-const CACHE_NAME = 'penl-img-cache-v10';
+const CACHE_NAME = 'penl-img-cache-v11';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

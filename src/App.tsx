@@ -11,7 +11,11 @@ import {
   getDefaultConfigForTool,
   getDropzoneCopyForTool,
 } from './data/tools';
-import { extractFilesFromDataTransfer, isImageFile } from './utils/fileExtractor';
+import {
+  snapshotDataTransfer,
+  extractFilesFromSnapshot,
+  isImageFileOrMagic,
+} from './utils/fileExtractor';
 import { isFileHeifOrHeic, decodeHeifFileToJpeg } from './utils/heicDecoder';
 import { processSingleImage, getConfigSignature } from './utils/imageProcessor';
 import { supportsAvifEncoding } from './utils/exifAndDpi';
@@ -465,13 +469,17 @@ export function App() {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
+    // Synchronously snapshot FileList before resetting input or awaiting yieldToPaint
+    const selectedFiles = Array.from(fileList);
+    e.target.value = '';
+
     cancelOperationRef.current = false;
     clearProgressHideTimer();
     setUploadProgress({
       active: true,
       phase: 'scanning',
       title: 'Lecture des fichiers sélectionnés…',
-      detail: `Filtrage des images sur ${fileList.length} élément${fileList.length > 1 ? 's' : ''}…`,
+      detail: `Filtrage des images sur ${selectedFiles.length} élément${selectedFiles.length > 1 ? 's' : ''}…`,
       current: 0,
       total: 0,
       percent: undefined,
@@ -479,14 +487,13 @@ export function App() {
     await yieldToPaint();
 
     const list: { file: File; relativePath: string }[] = [];
-    for (let i = 0; i < fileList.length; i++) {
-      const f = fileList[i];
-      if (isImageFile(f)) {
+    for (let i = 0; i < selectedFiles.length; i++) {
+      const f = selectedFiles[i];
+      if (await isImageFileOrMagic(f)) {
         const rel = (f as any).webkitRelativePath || f.name;
         list.push({ file: f, relativePath: rel });
       }
     }
-    e.target.value = '';
     if (list.length === 0) {
       hideUploadProgress();
       showNotice('warning', 'Aucune image compatible détectée dans votre sélection.');
@@ -495,10 +502,20 @@ export function App() {
     await ingestFiles(list);
   };
 
+  const isFileDrag = (e: React.DragEvent): boolean =>
+    Array.from(e.dataTransfer?.types || []).includes('Files');
+
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     dragDepthRef.current = 0;
     setIsDraggingOver(false);
+
+    // CRITICAL: Capture DataTransfer items/entries/files synchronously BEFORE any await,
+    // otherwise browsers switch DataTransfer to protected mode and empty it.
+    const snapshot = snapshotDataTransfer(e.dataTransfer);
+    if (!snapshot.hasAnyFiles) {
+      return;
+    }
 
     cancelOperationRef.current = false;
     clearProgressHideTimer();
@@ -514,36 +531,30 @@ export function App() {
     await yieldToPaint();
 
     let extracted: { file: File; relativePath: string }[] = [];
-    if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
+    try {
       let lastUpdate = 0;
-      extracted = await extractFilesFromDataTransfer(
-        e.dataTransfer.items,
-        (foundCount, currentName) => {
-          const now = performance.now();
-          if (now - lastUpdate > 60 || foundCount <= 5) {
-            lastUpdate = now;
-            setUploadProgress({
-              active: true,
-              phase: 'scanning',
-              title: 'Exploration du dossier en cours…',
-              currentFile: currentName,
-              detail: `${foundCount} image${foundCount > 1 ? 's' : ''} détectée${foundCount > 1 ? 's' : ''}`,
-              current: foundCount,
-              total: 0,
-              percent: undefined,
-            });
-          }
+      extracted = await extractFilesFromSnapshot(snapshot, (foundCount, currentName) => {
+        const now = performance.now();
+        if (now - lastUpdate > 60 || foundCount <= 5) {
+          lastUpdate = now;
+          setUploadProgress({
+            active: true,
+            phase: 'scanning',
+            title: 'Exploration du dossier en cours…',
+            currentFile: currentName,
+            detail: `${foundCount} image${foundCount > 1 ? 's' : ''} détectée${foundCount > 1 ? 's' : ''}`,
+            current: foundCount,
+            total: 0,
+            percent: undefined,
+          });
         }
-      );
+      });
+    } catch {
+      hideUploadProgress();
+      showNotice('warning', 'Aucun fichier image compatible trouvé dans les éléments déposés.');
+      return;
     }
-    if (extracted.length === 0 && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      for (let i = 0; i < e.dataTransfer.files.length; i++) {
-        const f = e.dataTransfer.files[i];
-        if (isImageFile(f)) {
-          extracted.push({ file: f, relativePath: f.name });
-        }
-      }
-    }
+
     if (extracted.length === 0) {
       hideUploadProgress();
       showNotice('warning', 'Aucun fichier image compatible trouvé dans les éléments déposés.');
@@ -932,14 +943,20 @@ export function App() {
   return (
     <div
       onDragEnter={(e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
         dragDepthRef.current++;
         setIsDraggingOver(true);
       }}
       onDragOver={(e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
+        if (e.dataTransfer) {
+          e.dataTransfer.dropEffect = 'copy';
+        }
       }}
       onDragLeave={(e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
         dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
         if (dragDepthRef.current === 0) {
@@ -996,6 +1013,44 @@ export function App() {
         itemsCount={items.length}
         onRequestSelectTool={handleRequestSelectTool}
       />
+
+      {/* Global Inline Feedback Notice (shown on both Home Hub and tool workspaces) */}
+      {notice && (
+        <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4">
+          <div
+            role={notice.kind === 'error' ? 'alert' : 'status'}
+            aria-live={notice.kind === 'error' ? 'assertive' : 'polite'}
+            className={`rounded-2xl border px-4 py-3 text-xs font-medium flex items-center justify-between gap-3 shadow-sm ${
+              notice.kind === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : notice.kind === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : notice.kind === 'warning'
+                ? 'bg-amber-50 border-amber-200 text-amber-950'
+                : 'bg-blue-50 border-blue-200 text-blue-900'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {notice.kind === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : notice.kind === 'error' || notice.kind === 'warning' ? (
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              ) : (
+                <Info className="w-4 h-4 text-blue-600 shrink-0" />
+              )}
+              <span>{notice.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Fermer la notification"
+              className="p-1 rounded-lg hover:bg-black/5 transition cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* VIEW 1: GOAL-ORIENTED HOME HUB */}
       {!selectedTool ? (
@@ -1055,42 +1110,6 @@ export function App() {
               </div>
             )}
           </div>
-
-          {/* Inline Feedback Notice (replaces window.alert) */}
-          {notice && (
-            <div
-              role={notice.kind === 'error' ? 'alert' : 'status'}
-              aria-live={notice.kind === 'error' ? 'assertive' : 'polite'}
-              className={`rounded-2xl border px-4 py-3 text-xs font-medium flex items-center justify-between gap-3 shadow-sm ${
-                notice.kind === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : notice.kind === 'error'
-                  ? 'bg-rose-50 border-rose-200 text-rose-900'
-                  : notice.kind === 'warning'
-                  ? 'bg-amber-50 border-amber-200 text-amber-950'
-                  : 'bg-blue-50 border-blue-200 text-blue-900'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                {notice.kind === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : notice.kind === 'error' || notice.kind === 'warning' ? (
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                ) : (
-                  <Info className="w-4 h-4 text-blue-600 shrink-0" />
-                )}
-                <span>{notice.message}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                aria-label="Fermer la notification"
-                className="p-1 rounded-lg hover:bg-black/5 transition cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
 
           {/* FOCUSED COMMAND BAR */}
           <ToolControlBar
