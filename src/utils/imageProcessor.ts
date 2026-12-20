@@ -793,6 +793,11 @@ export async function processSingleImage(
     ctx.drawImage(compositeCanvas, 0, 0);
   }
 
+  // Apply Watermark / Logo overlay when enabled
+  if (config.watermarkEnabled) {
+    await applyWatermarkToCanvas(ctx, outW, outH, config);
+  }
+
   if (config.compressionMode === 'target-size' && config.targetFileSizeKb > 0) {
     const targetBytes = config.targetFileSizeKb * 1024;
     const effectiveMime = targetMime === 'image/png' ? 'image/jpeg' : targetMime;
@@ -823,6 +828,148 @@ export async function processSingleImage(
     height: outH,
     outputFileName: computeOutputFileName(item, index, config, actualMime),
   };
+}
+
+/**
+ * Creates a lightweight preview thumbnail object URL for the grid to keep RAM usage low on large batches.
+ * Returns `undefined` when the image is already small enough to display directly.
+ */
+export async function createThumbnailUrl(
+  sourceUrl: string,
+  maxSide = 640,
+  preserveAlpha = false
+): Promise<string | undefined> {
+  try {
+    const img = await loadImage(sourceUrl);
+    const longest = Math.max(img.naturalWidth, img.naturalHeight);
+    if (longest === 0 || longest <= maxSide) return undefined;
+
+    const scale = maxSide / longest;
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const mime = preserveAlpha ? 'image/png' : 'image/jpeg';
+    const blob = await canvasToBlob(c, mime, preserveAlpha ? 1 : 0.82);
+    return URL.createObjectURL(blob);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Draws a text or image watermark overlay (single position in a 3×3 grid or rotated diagonal tile).
+ */
+export async function applyWatermarkToCanvas(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  config: PipelineConfig
+): Promise<void> {
+  if (!config.watermarkEnabled) return;
+
+  const opacity = Math.max(0.05, Math.min(1, config.watermarkOpacity / 100));
+  const margin = Math.round(Math.min(width, height) * (Math.max(0, Math.min(20, config.watermarkMarginPct)) / 100));
+  const pos = config.watermarkPosition || 'bottom-right';
+
+  const computeAnchor = (itemW: number, itemH: number): { x: number; y: number } => {
+    let x = margin;
+    let y = margin;
+    if (pos.includes('center')) {
+      if (pos === 'center' || pos === 'top-center' || pos === 'bottom-center') {
+        x = (width - itemW) / 2;
+      }
+      if (pos === 'center' || pos === 'center-left' || pos === 'center-right') {
+        y = (height - itemH) / 2;
+      }
+    }
+    if (pos.endsWith('right')) x = width - itemW - margin;
+    if (pos.startsWith('bottom')) y = height - itemH - margin;
+    return { x, y };
+  };
+
+  if (config.watermarkMode === 'image' && config.watermarkLogoUrl) {
+    let logoImg: HTMLImageElement;
+    try {
+      logoImg = await loadImage(config.watermarkLogoUrl);
+    } catch {
+      return;
+    }
+    if (!logoImg.naturalWidth || !logoImg.naturalHeight) return;
+
+    const targetW = Math.max(16, Math.round(width * (Math.max(3, Math.min(80, config.watermarkSizePct)) / 100)));
+    const ratio = logoImg.naturalHeight / logoImg.naturalWidth;
+    const drawW = targetW;
+    const drawH = Math.max(1, Math.round(targetW * ratio));
+
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    if (pos === 'tile') {
+      const diag = Math.hypot(width, height);
+      const stepX = Math.max(drawW + 40, Math.round(drawW * 1.8));
+      const stepY = Math.max(drawH + 40, Math.round(drawH * 2.2));
+      ctx.translate(width / 2, height / 2);
+      ctx.rotate((-28 * Math.PI) / 180);
+      for (let y = -diag; y <= diag; y += stepY) {
+        for (let x = -diag; x <= diag; x += stepX) {
+          ctx.drawImage(logoImg, x, y, drawW, drawH);
+        }
+      }
+    } else {
+      const { x, y } = computeAnchor(drawW, drawH);
+      ctx.drawImage(logoImg, x, y, drawW, drawH);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Text watermark mode
+  const text = (config.watermarkText || '').trim();
+  if (!text) return;
+
+  const fontSize = Math.max(
+    12,
+    Math.round(width * (Math.max(3, Math.min(60, config.watermarkSizePct)) / 100) * 0.28)
+  );
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.font = `700 ${fontSize}px "Inter", system-ui, -apple-system, sans-serif`;
+  ctx.fillStyle = config.watermarkColor || '#ffffff';
+  ctx.textBaseline = 'top';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = Math.max(2, Math.round(fontSize * 0.14));
+  ctx.shadowOffsetY = Math.max(1, Math.round(fontSize * 0.05));
+
+  const metrics = ctx.measureText(text);
+  const textW = Math.ceil(metrics.width);
+  const textH = Math.ceil(fontSize * 1.15);
+
+  if (pos === 'tile') {
+    const diag = Math.hypot(width, height);
+    const stepX = Math.max(textW + 60, Math.round(textW * 1.55));
+    const stepY = Math.max(textH + 60, Math.round(fontSize * 4.2));
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate((-28 * Math.PI) / 180);
+    for (let y = -diag; y <= diag; y += stepY) {
+      for (let x = -diag; x <= diag; x += stepX) {
+        ctx.fillText(text, x, y);
+      }
+    }
+  } else {
+    const { x, y } = computeAnchor(textW, textH);
+    ctx.fillText(text, x, y);
+  }
+  ctx.restore();
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {

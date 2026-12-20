@@ -160,7 +160,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                   aria-controls="header-more-menu"
                   onClick={() => setOpenDesktopGroup((g) => (g === 'tools' ? null : 'tools'))}
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
-                    selectedTool === 'crop' || selectedTool === 'rename'
+                    selectedTool === 'crop' || selectedTool === 'rename' || selectedTool === 'watermark'
                       ? 'bg-stone-900 text-white shadow-sm font-semibold'
                       : 'text-stone-600 hover:text-stone-900 hover:bg-stone-200/60'
                   }`}
@@ -173,7 +173,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                     id="header-more-menu"
                     className="absolute right-0 mt-1.5 w-56 bg-white rounded-2xl shadow-xl border border-stone-200 p-1.5 z-40"
                   >
-                    {MAIN_TOOLS.filter((t) => ['crop', 'rename', 'qrcode'].includes(t.id)).map((t) =>
+                    {MAIN_TOOLS.filter((t) => ['crop', 'rename', 'watermark', 'qrcode'].includes(t.id)).map((t) =>
                       t.externalUrl ? (
                         <a
                           key={t.id}

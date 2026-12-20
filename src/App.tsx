@@ -1,13 +1,15 @@
-import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useCallback, useEffect, useMemo, Suspense } from 'react';
 import {
   ImageItem,
   PipelineConfig,
   CustomCropBox,
   ToolId,
   NoticeBanner,
+  LiveSizeEstimate,
 } from './types';
 import {
   ALL_TOOLS,
+  INTERNAL_TOOLS,
   getDefaultConfigForTool,
   getDropzoneCopyForTool,
 } from './data/tools';
@@ -17,20 +19,19 @@ import {
   isImageFileOrMagic,
 } from './utils/fileExtractor';
 import { isFileHeifOrHeic, decodeHeifFileToJpeg } from './utils/heicDecoder';
-import { processSingleImage, getConfigSignature } from './utils/imageProcessor';
+import {
+  processSingleImage,
+  getConfigSignature,
+  createThumbnailUrl,
+} from './utils/imageProcessor';
 import { supportsAvifEncoding } from './utils/exifAndDpi';
 import { HeaderNav } from './components/HeaderNav';
 import { HomeHub } from './components/HomeHub';
 import { ToolControlBar } from './components/ToolControlBar';
 import { ExportBar } from './components/ExportBar';
 import { ImageGrid } from './components/ImageGrid';
-import { InspectorModal } from './components/InspectorModal';
-import { LegalModal } from './components/LegalModal';
-import { MockupStudio } from './components/MockupStudio';
-import { PrivacyBlurEditor } from './components/PrivacyBlurEditor';
 import { ProgressBanner, ActivityProgress } from './components/ProgressBanner';
 import { SwitchToolDialog } from './components/SwitchToolDialog';
-import JSZip from 'jszip';
 import {
   ArrowLeft,
   FolderUp,
@@ -41,14 +42,37 @@ import {
   AlertTriangle,
   Info,
   X,
+  Loader2,
 } from 'lucide-react';
 
+const InspectorModal = React.lazy(() =>
+  import('./components/InspectorModal').then((m) => ({ default: m.InspectorModal }))
+);
+const LegalModal = React.lazy(() =>
+  import('./components/LegalModal').then((m) => ({ default: m.LegalModal }))
+);
+const MockupStudio = React.lazy(() =>
+  import('./components/MockupStudio').then((m) => ({ default: m.MockupStudio }))
+);
+const PrivacyBlurEditor = React.lazy(() =>
+  import('./components/PrivacyBlurEditor').then((m) => ({ default: m.PrivacyBlurEditor }))
+);
+
+const VALID_INTERNAL_TOOL_IDS = new Set<ToolId>(INTERNAL_TOOLS.map((t) => t.id));
+
+function readToolFromHash(): ToolId | null {
+  if (typeof window === 'undefined') return null;
+  const raw = window.location.hash.replace(/^#\/?/, '').trim() as ToolId;
+  return VALID_INTERNAL_TOOL_IDS.has(raw) ? raw : null;
+}
+
 export function App() {
-  const [selectedTool, setSelectedTool] = useState<ToolId | null>(null);
+  const [selectedTool, setSelectedTool] = useState<ToolId | null>(() => readToolFromHash());
   const [items, setItems] = useState<ImageItem[]>([]);
   const [config, setConfig] = useState<PipelineConfig>(() =>
-    getDefaultConfigForTool('resize-compress')
+    getDefaultConfigForTool(readToolFromHash() || 'resize-compress')
   );
+  const [liveEstimate, setLiveEstimate] = useState<LiveSizeEstimate | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isBatchProcessing, setIsBatchProcessing] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{
@@ -83,6 +107,32 @@ export function App() {
   const noticeTimerRef = useRef<number | null>(null);
   const cancelOperationRef = useRef(false);
   const dragDepthRef = useRef(0);
+  const estimateSeqRef = useRef(0);
+  const watermarkLogoUrlRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    watermarkLogoUrlRef.current = config.watermarkLogoUrl;
+  }, [config.watermarkLogoUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (watermarkLogoUrlRef.current) {
+        URL.revokeObjectURL(watermarkLogoUrlRef.current);
+      }
+    };
+  }, []);
+
+  const syncToolHash = useCallback((toolId: ToolId | null, replace = false) => {
+    if (typeof window === 'undefined') return;
+    const nextHash = toolId ? `#${toolId}` : '';
+    if (window.location.hash === nextHash || (!toolId && !window.location.hash)) return;
+    const nextUrl = `${window.location.pathname}${window.location.search}${nextHash}`;
+    if (replace) {
+      window.history.replaceState(null, '', nextUrl);
+    } else {
+      window.history.pushState(null, '', nextUrl);
+    }
+  }, []);
 
   // Detect browser Canvas AVIF encoding support once on mount
   useEffect(() => {
@@ -136,24 +186,45 @@ export function App() {
     setItems((prev) => {
       prev.forEach((it) => {
         URL.revokeObjectURL(it.originalUrl);
+        if (it.thumbnailUrl) URL.revokeObjectURL(it.thumbnailUrl);
         if (it.processedUrl) URL.revokeObjectURL(it.processedUrl);
+        if (it.processedThumbUrl) URL.revokeObjectURL(it.processedThumbUrl);
       });
       return [];
     });
     setInspectedId(null);
+    setLiveEstimate(null);
   }, [hideUploadProgress]);
 
   const applyToolSelectionImmediate = useCallback(
-    (toolId: ToolId | null) => {
+    (toolId: ToolId | null, options?: { skipHistory?: boolean }) => {
       purgeItemsFromMemory();
       setSelectedTool(toolId);
       if (toolId) {
         setConfig(getDefaultConfigForTool(toolId));
         setCheckerboardDark(toolId === 'logo-white');
       }
+      if (!options?.skipHistory) {
+        syncToolHash(toolId);
+      }
     },
-    [purgeItemsFromMemory]
+    [purgeItemsFromMemory, syncToolHash]
   );
+
+  // Support browser Back / Forward and direct URL hash links (#privacy-blur, #logo-white, etc.)
+  useEffect(() => {
+    const onHashChange = () => {
+      const nextTool = readToolFromHash();
+      if (nextTool === selectedTool) return;
+      applyToolSelectionImmediate(nextTool, { skipHistory: true });
+    };
+    window.addEventListener('popstate', onHashChange);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('popstate', onHashChange);
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, [selectedTool, applyToolSelectionImmediate]);
 
   // Safe tool navigation: prompt if images are currently loaded
   const handleRequestSelectTool = useCallback(
@@ -189,11 +260,18 @@ export function App() {
           setBatchProgress((p) => ({ ...p, status: msg }));
         });
         if (item.processedUrl) URL.revokeObjectURL(item.processedUrl);
+        if (item.processedThumbUrl) URL.revokeObjectURL(item.processedThumbUrl);
         const processedUrl = URL.createObjectURL(res.blob);
+        const preserveAlpha = res.blob.type === 'image/png' || res.blob.type === 'image/webp' || res.blob.type === 'image/svg+xml';
+        const processedThumbUrl =
+          Math.max(res.width, res.height) > 800 && res.blob.type !== 'image/svg+xml'
+            ? await createThumbnailUrl(processedUrl, 640, preserveAlpha)
+            : undefined;
         updateItem(item.id, {
           status: 'done',
           processedBlob: res.blob,
           processedUrl,
+          processedThumbUrl,
           processedWidth: res.width,
           processedHeight: res.height,
           processedSize: res.blob.size,
@@ -237,6 +315,7 @@ export function App() {
         setSelectedTool(autoOpenTool);
         setConfig(activeCfg);
         setCheckerboardDark(autoOpenTool === 'logo-white');
+        syncToolHash(autoOpenTool);
       }
 
       const totalFiles = extracted.length;
@@ -310,6 +389,13 @@ export function App() {
 
           const url = URL.createObjectURL(actualFile);
           const dims = await getImageDimensions(url);
+          const isSvg = actualFile.type === 'image/svg+xml' || /\.svg$/i.test(actualFile.name);
+          const preserveAlpha =
+            actualFile.type === 'image/png' || actualFile.type === 'image/webp' || actualFile.type === 'image/gif';
+          const thumbnailUrl =
+            !isSvg && Math.max(dims.width, dims.height) > 800
+              ? await createThumbnailUrl(url, 640, preserveAlpha)
+              : undefined;
           const convertedExt =
             actualFile.type === 'image/png'
               ? '.png'
@@ -330,6 +416,7 @@ export function App() {
                 ? relativePath.replace(/\.(heic|heif|hif)$/i, convertedExt)
                 : relativePath || actualFile.name,
             originalUrl: url,
+            thumbnailUrl,
             originalWidth: dims.width,
             originalHeight: dims.height,
             originalSize: actualFile.size,
@@ -423,6 +510,7 @@ export function App() {
       clearProgressHideTimer,
       hideUploadProgress,
       scheduleHideUploadProgress,
+      syncToolHash,
     ]
   );
 
@@ -435,6 +523,7 @@ export function App() {
       setSelectedTool(targetTool);
       setConfig(nextCfg);
       setCheckerboardDark(targetTool === 'logo-white');
+      syncToolHash(targetTool);
       await yieldToPaint();
       await ingestFiles(files, targetTool, nextCfg);
       const targetMeta = ALL_TOOLS.find((t) => t.id === targetTool);
@@ -443,7 +532,7 @@ export function App() {
         `${files.length} image${files.length > 1 ? 's' : ''} transférée${files.length > 1 ? 's' : ''} vers « ${targetMeta?.title || targetTool} ».`
       );
     },
-    [purgeItemsFromMemory, ingestFiles, showNotice]
+    [purgeItemsFromMemory, ingestFiles, showNotice, syncToolHash]
   );
 
   const handleChainCurrentItems = useCallback(
@@ -568,7 +657,9 @@ export function App() {
       const target = prev.find((i) => i.id === id);
       if (target) {
         URL.revokeObjectURL(target.originalUrl);
+        if (target.thumbnailUrl) URL.revokeObjectURL(target.thumbnailUrl);
         if (target.processedUrl) URL.revokeObjectURL(target.processedUrl);
+        if (target.processedThumbUrl) URL.revokeObjectURL(target.processedThumbUrl);
       }
       return prev.filter((i) => i.id !== id);
     });
@@ -602,11 +693,68 @@ export function App() {
     });
   }, [items, isBatchProcessing, handleProcessSingle]);
 
-  // Smooth debounced live preview when tweaking visual sliders in Logo en Blanc / Retirer le fond (small batches)
+  // Live pre-export weight estimation for Resize & Compress / Convert on first image
+  const firstEstimateItem = items[0];
+  useEffect(() => {
+    if (
+      (selectedTool !== 'resize-compress' && selectedTool !== 'convert') ||
+      !firstEstimateItem ||
+      firstEstimateItem.status === 'error' ||
+      firstEstimateItem.originalWidth === 0
+    ) {
+      setLiveEstimate(null);
+      return;
+    }
+
+    const seq = ++estimateSeqRef.current;
+    setLiveEstimate((prev) => ({
+      loading: true,
+      itemId: firstEstimateItem.id,
+      originalSize: firstEstimateItem.originalSize,
+      estimatedSize: prev?.itemId === firstEstimateItem.id ? prev.estimatedSize : firstEstimateItem.originalSize,
+      estimatedWidth: prev?.itemId === firstEstimateItem.id ? prev.estimatedWidth : firstEstimateItem.originalWidth,
+      estimatedHeight: prev?.itemId === firstEstimateItem.id ? prev.estimatedHeight : firstEstimateItem.originalHeight,
+      savedPercent: prev?.itemId === firstEstimateItem.id ? prev.savedPercent : 0,
+      formatLabel: prev?.itemId === firstEstimateItem.id ? prev.formatLabel : '…',
+    }));
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await processSingleImage(firstEstimateItem, 0, config);
+        if (estimateSeqRef.current !== seq) return;
+        const mime = res.blob.type || 'image/jpeg';
+        const formatLabel = mime.replace('image/', '').toUpperCase().replace('JPEG', 'JPG');
+        const savedPercent =
+          firstEstimateItem.originalSize > 0
+            ? Math.round(((firstEstimateItem.originalSize - res.blob.size) / firstEstimateItem.originalSize) * 100)
+            : 0;
+        setLiveEstimate({
+          loading: false,
+          itemId: firstEstimateItem.id,
+          originalSize: firstEstimateItem.originalSize,
+          estimatedSize: res.blob.size,
+          estimatedWidth: res.width,
+          estimatedHeight: res.height,
+          savedPercent,
+          formatLabel,
+        });
+      } catch {
+        if (estimateSeqRef.current === seq) {
+          setLiveEstimate(null);
+        }
+      }
+    }, 240);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [selectedTool, currentConfigSig, firstEstimateItem?.id, firstEstimateItem?.status, firstEstimateItem?.originalSize]);
+
+  // Smooth debounced live preview when tweaking visual sliders in Logo en Blanc / Retirer le fond / Filigrane (small batches)
   const autoReprocessTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (
-      (selectedTool !== 'logo-white' && selectedTool !== 'remove-bg') ||
+      (selectedTool !== 'logo-white' && selectedTool !== 'remove-bg' && selectedTool !== 'watermark') ||
       items.length === 0 ||
       items.length > 6 ||
       isBatchProcessing ||
@@ -707,6 +855,7 @@ export function App() {
         setTimeout(() => URL.revokeObjectURL(url), 5000);
         showNotice('success', `Visuel VEOL téléchargé (${outBlobs[0].name}).`);
       } else if (outBlobs.length > 1) {
+        const { default: JSZip } = await import('jszip');
         const zip = new JSZip();
         outBlobs.forEach((f) => zip.file(f.name, f.blob));
         const content = await zip.generateAsync({ type: 'blob' }, (meta) => {
@@ -730,6 +879,121 @@ export function App() {
     setIsBatchProcessing(false);
   };
 
+  // Process all items and immediately trigger download (single file or ZIP archive)
+  const handleProcessAndDownload = useCallback(async () => {
+    if (items.length === 0 || isBatchProcessing) return;
+    cancelOperationRef.current = false;
+    setIsBatchProcessing(true);
+    setBatchProgress({ current: 0, total: items.length, status: 'Préparation…', percent: 0 });
+    await yieldToPaint();
+
+    const cfgSig = getConfigSignature(config);
+    const outBlobs: { name: string; blob: Blob }[] = [];
+
+    for (let i = 0; i < items.length; i++) {
+      if (cancelOperationRef.current) break;
+      const it = items[i];
+      if (it.status === 'error' || it.originalWidth === 0) continue;
+      setBatchProgress({
+        current: i + 1,
+        total: items.length,
+        status: `${i + 1}/${items.length} • ${it.file.name}`,
+        percent: Math.round(((i + 0.5) / items.length) * 100),
+      });
+      await yieldToPaint();
+      try {
+        const res = await processSingleImage(it, i, config);
+        if (it.processedUrl) URL.revokeObjectURL(it.processedUrl);
+        if (it.processedThumbUrl) URL.revokeObjectURL(it.processedThumbUrl);
+        const processedUrl = URL.createObjectURL(res.blob);
+        const preserveAlpha =
+          res.blob.type === 'image/png' || res.blob.type === 'image/webp' || res.blob.type === 'image/svg+xml';
+        const processedThumbUrl =
+          Math.max(res.width, res.height) > 800 && res.blob.type !== 'image/svg+xml'
+            ? await createThumbnailUrl(processedUrl, 640, preserveAlpha)
+            : undefined;
+        updateItem(it.id, {
+          status: 'done',
+          processedBlob: res.blob,
+          processedUrl,
+          processedThumbUrl,
+          processedWidth: res.width,
+          processedHeight: res.height,
+          processedSize: res.blob.size,
+          outputFileName: res.outputFileName,
+          processedConfigSig: cfgSig,
+        });
+        outBlobs.push({ name: res.outputFileName, blob: res.blob });
+      } catch (err: any) {
+        updateItem(it.id, {
+          status: 'error',
+          errorMsg: err?.message || 'Erreur de traitement',
+        });
+      }
+    }
+
+    if (!cancelOperationRef.current) {
+      if (outBlobs.length === 1) {
+        const url = URL.createObjectURL(outBlobs[0].blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = outBlobs[0].name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showNotice('success', `Fichier téléchargé : ${outBlobs[0].name}`);
+      } else if (outBlobs.length > 1) {
+        const { default: JSZip } = await import('jszip');
+        const zip = new JSZip();
+        outBlobs.forEach((f) => zip.file(f.name, f.blob));
+        const content = await zip.generateAsync({ type: 'blob' }, (meta) => {
+          setBatchProgress({
+            current: outBlobs.length,
+            total: outBlobs.length,
+            status: `Création de l’archive ZIP (${Math.round(meta.percent)}%)…`,
+            percent: Math.round(meta.percent),
+          });
+        });
+        const url = URL.createObjectURL(content);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `penl_img_${selectedTool || 'export'}_${outBlobs.length}.zip`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showNotice('success', `${outBlobs.length} images téléchargées en archive ZIP.`);
+      }
+    }
+
+    setIsBatchProcessing(false);
+    setBatchProgress({
+      current: items.length,
+      total: items.length,
+      status: cancelOperationRef.current ? 'Annulé' : 'Terminé',
+      percent: 100,
+    });
+  }, [items, isBatchProcessing, config, selectedTool, updateItem, showNotice]);
+
+  // Global Cmd/Ctrl + Enter shortcut to run batch processing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        if (
+          selectedTool &&
+          selectedTool !== 'mockup' &&
+          selectedTool !== 'privacy-blur' &&
+          items.length > 0 &&
+          !inspectedId &&
+          !isLegalModalOpen &&
+          !isBatchProcessing
+        ) {
+          e.preventDefault();
+          handleProcessAll();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedTool, items.length, inspectedId, isLegalModalOpen, isBatchProcessing, handleProcessAll]);
+
   const handleDownloadZip = async () => {
     const processedItems = items.filter((it) => it.processedBlob);
     if (processedItems.length === 0 || isBatchProcessing) return;
@@ -744,6 +1008,7 @@ export function App() {
     await yieldToPaint();
 
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       processedItems.forEach((it) => {
         const path = it.outputFileName || it.file.name;
@@ -1121,9 +1386,11 @@ export function App() {
             hasStaleItems={hasStaleItems}
             avifSupported={avifSupported}
             checkerboardDark={checkerboardDark}
+            liveEstimate={liveEstimate}
             onToggleCheckerboardDark={() => setCheckerboardDark((d) => !d)}
             onUpdateConfig={updateConfig}
             onProcessAll={handleProcessAll}
+            onProcessAndDownload={handleProcessAndDownload}
             onVeolDownload={handleVeolDownload}
             onInspectFirst={() => items[0] && setInspectedId(items[0].id)}
           />
@@ -1152,20 +1419,38 @@ export function App() {
 
           {/* WORKSPACE BODY: SPECIALIZED STUDIO, EMPTY DROPZONE, OR IMAGE GRID */}
           {selectedTool === 'mockup' && items.length > 0 ? (
-            <MockupStudio
-              items={items}
-              onChainFiles={handleChainFilesToTool}
-              onNotify={showNotice}
-            />
+            <Suspense
+              fallback={
+                <div className="bg-white rounded-2xl border border-stone-200 p-12 flex items-center justify-center gap-2 text-xs text-stone-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-orange-600" />
+                  Chargement du studio Mockup…
+                </div>
+              }
+            >
+              <MockupStudio
+                items={items}
+                onChainFiles={handleChainFilesToTool}
+                onNotify={showNotice}
+              />
+            </Suspense>
           ) : selectedTool === 'privacy-blur' && items.length > 0 ? (
-            <PrivacyBlurEditor
-              items={items}
-              config={config}
-              onUpdateConfig={updateConfig}
-              onUpdateItem={updateItem}
-              onChainFiles={handleChainFilesToTool}
-              onNotify={showNotice}
-            />
+            <Suspense
+              fallback={
+                <div className="bg-white rounded-2xl border border-stone-200 p-12 flex items-center justify-center gap-2 text-xs text-stone-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-orange-600" />
+                  Chargement de l’éditeur de floutage…
+                </div>
+              }
+            >
+              <PrivacyBlurEditor
+                items={items}
+                config={config}
+                onUpdateConfig={updateConfig}
+                onUpdateItem={updateItem}
+                onChainFiles={handleChainFilesToTool}
+                onNotify={showNotice}
+              />
+            </Suspense>
           ) : items.length === 0 ? (
             <div
               onClick={() => fileInputRef.current?.click()}
@@ -1241,21 +1526,25 @@ export function App() {
         </div>
       </footer>
 
-      {/* Interactive Inspector Modal */}
-      <InspectorModal
-        item={inspectedItem}
-        itemIndex={inspectedIndex >= 0 ? inspectedIndex : 0}
-        totalItems={items.length}
-        onNavigate={handleNavigateInspector}
-        config={config}
-        activeToolId={selectedTool || undefined}
-        onClose={() => setInspectedId(null)}
-        onUpdateConfig={updateConfig}
-        onUpdateItem={updateItem}
-        onProcessSingle={handleProcessSingle}
-        onCopyClipboard={handleCopyClipboard}
-        copiedId={copiedId}
-      />
+      {/* Interactive Inspector Modal (lazy-loaded on demand) */}
+      {inspectedItem && (
+        <Suspense fallback={null}>
+          <InspectorModal
+            item={inspectedItem}
+            itemIndex={inspectedIndex >= 0 ? inspectedIndex : 0}
+            totalItems={items.length}
+            onNavigate={handleNavigateInspector}
+            config={config}
+            activeToolId={selectedTool || undefined}
+            onClose={() => setInspectedId(null)}
+            onUpdateConfig={updateConfig}
+            onUpdateItem={updateItem}
+            onProcessSingle={handleProcessSingle}
+            onCopyClipboard={handleCopyClipboard}
+            copiedId={copiedId}
+          />
+        </Suspense>
+      )}
 
       {/* Safe Switch Tool / Chain Dialog */}
       <SwitchToolDialog
@@ -1275,11 +1564,15 @@ export function App() {
         onCancel={() => setPendingSwitchTool(undefined)}
       />
 
-      {/* Legal & Privacy Modal */}
-      <LegalModal
-        isOpen={isLegalModalOpen}
-        onClose={() => setIsLegalModalOpen(false)}
-      />
+      {/* Legal & Privacy Modal (lazy-loaded on demand) */}
+      {isLegalModalOpen && (
+        <Suspense fallback={null}>
+          <LegalModal
+            isOpen={isLegalModalOpen}
+            onClose={() => setIsLegalModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Floating Progress Notification when on Home Hub */}
       {!selectedTool && <ProgressBanner progress={activeProgress} variant="floating" />}

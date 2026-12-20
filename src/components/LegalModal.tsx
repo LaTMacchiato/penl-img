@@ -138,7 +138,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({ isOpen, onClose }) => {
           </h3>
           <div className="bg-emerald-500/10 border border-emerald-600/20 rounded-xl p-3.5 text-emerald-950 space-y-2">
             <p className="font-medium text-xs sm:text-sm">
-              Toutes les opérations des outils intégrés (formats VEOL, redimensionnement, compression, conversion dont décodage local HEIC/HEIF iPhone via WebCodecs / libheif, recadrage & rotation, suppression de fond, passage de logo en blanc PNG/SVG, floutage et masquage RGPD par flou gaussien / mosaïque / bandeau opaque, renommage par lot et création de mockups) sont exécutées <strong>exclusivement dans la mémoire vive (RAM) de votre navigateur web</strong>.
+              Toutes les opérations des outils intégrés (formats VEOL, redimensionnement, compression, conversion dont décodage local HEIC/HEIF iPhone via WebCodecs / libheif, recadrage & rotation, suppression de fond, passage de logo en blanc PNG/SVG, filigrane / logo par lot, inspection et suppression locale des métadonnées EXIF/GPS, floutage et masquage RGPD par flou gaussien / mosaïque / bandeau opaque, renommage par lot et création de mockups) sont exécutées <strong>exclusivement dans la mémoire vive (RAM) de votre navigateur web</strong>.
             </p>
             <ul className="text-emerald-900 text-xs space-y-1 list-disc list-inside">
               <li>

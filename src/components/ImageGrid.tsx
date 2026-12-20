@@ -83,7 +83,9 @@ export const ImageGrid: React.FC<ImageGridProps> = ({
         return (
           <div
             key={item.id}
-            className="group bg-white rounded-2xl border border-stone-200/90 hover:border-stone-400 shadow-tactile overflow-hidden flex flex-col transition"
+            className={`group bg-white rounded-2xl border border-stone-200/90 hover:border-stone-400 shadow-tactile overflow-hidden flex flex-col transition ${
+              idx >= 6 ? 'penl-card-deferred' : ''
+            }`}
           >
             {/* Image Viewport */}
             {hasInteractiveCropCard ? (
@@ -123,12 +125,12 @@ export const ImageGrid: React.FC<ImageGridProps> = ({
             ) : (
               <div
                 onClick={() => onInspect(item.id)}
-                className={`relative h-44 ${
+                className={`relative ${!isVeolTool && items.length === 1 ? 'h-72 sm:h-80' : 'h-44'} ${
                   useDarkCheckerboard ? 'bg-checkerboard-dark' : 'bg-checkerboard-light'
                 } flex items-center justify-center overflow-hidden border-b border-stone-100 cursor-pointer`}
               >
                 <img
-                  src={item.processedUrl || item.originalUrl}
+                  src={item.processedThumbUrl || item.processedUrl || item.thumbnailUrl || item.originalUrl}
                   alt={item.file.name}
                   loading="lazy"
                   decoding="async"
@@ -164,7 +166,11 @@ export const ImageGrid: React.FC<ImageGridProps> = ({
                 <div className="absolute inset-0 bg-stone-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                   <span className="px-3 py-1.5 rounded-xl bg-white text-stone-900 font-semibold text-xs flex items-center gap-1.5 shadow-lg">
                     <Eye className="w-3.5 h-3.5" />
-                    Avant/Après • Pipette • Crop
+                    {selectedTool === 'remove-bg' || selectedTool === 'logo-white'
+                      ? 'Inspecter • Pipette • EXIF'
+                      : selectedTool === 'crop'
+                      ? 'Inspecter • Zone libre • EXIF'
+                      : 'Avant / Après • Inspecteur EXIF'}
                   </span>
                 </div>
               </div>
@@ -192,6 +198,17 @@ export const ImageGrid: React.FC<ImageGridProps> = ({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                {item.status !== 'error' && item.originalWidth > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onInspect(item.id)}
+                    className="p-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 transition cursor-pointer"
+                    title="Inspecter (Avant/Après & EXIF)"
+                    aria-label="Inspecter l’image et les métadonnées EXIF"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {item.processedUrl ? (
                   <>
                     <button

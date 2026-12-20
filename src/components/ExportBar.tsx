@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ImageItem, ToolId } from '../types';
 import { INTERNAL_TOOLS } from '../data/tools';
 import { formatBytes } from '../utils/fileExtractor';
@@ -9,6 +9,7 @@ import {
   Copy,
   Check,
   ArrowRightCircle,
+  CheckCircle2,
 } from 'lucide-react';
 
 interface ExportBarProps {
@@ -35,25 +36,48 @@ export const ExportBar: React.FC<ExportBarProps> = ({
   onChainToTool,
 }) => {
   const [showChainMenu, setShowChainMenu] = useState(false);
+  const chainRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showChainMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (chainRef.current && !chainRef.current.contains(e.target as Node)) {
+        setShowChainMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowChainMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showChainMenu]);
 
   if (doneItems.length === 0) return null;
 
   const singleItem = doneItems.length === 1 ? doneItems[0] : null;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-stone-200 rounded-2xl px-5 py-3 shadow-tactile">
-      <div className="font-mono text-xs text-stone-600 flex items-center gap-2 flex-wrap">
+    <div className="flex flex-wrap items-center justify-between gap-4 bg-emerald-50/75 border border-emerald-300/90 rounded-2xl px-5 py-3.5 shadow-tactile">
+      <div className="font-mono text-xs text-stone-700 flex items-center gap-2.5 flex-wrap">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white font-semibold text-[11px]">
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          Prêt
+        </span>
         <span>
           {doneItems.length === 1 ? 'Poids final :' : `Poids total (${doneItems.length}) :`}{' '}
           <strong className="text-stone-900">{formatBytes(totalProcessedBytes)}</strong>
         </span>
         {totalSavedPercent > 0 && (
-          <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+          <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold">
             -{totalSavedPercent}%
           </span>
         )}
         {totalSavedPercent < 0 && (
-          <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+          <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-bold">
             +{Math.abs(totalSavedPercent)}%
           </span>
         )}
@@ -61,11 +85,13 @@ export const ExportBar: React.FC<ExportBarProps> = ({
 
       <div className="flex flex-wrap items-center gap-2">
         {/* Tool Chaining Dropdown ("Continuer dans…") */}
-        <div className="relative">
+        <div ref={chainRef} className="relative">
           <button
             type="button"
+            aria-expanded={showChainMenu}
+            aria-haspopup="true"
             onClick={() => setShowChainMenu((s) => !s)}
-            className="px-3.5 py-2 rounded-xl bg-[#FAF8F5] hover:bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-white hover:bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
             title="Envoyer le résultat directement vers un autre outil sans ré-importer"
           >
             <ArrowRightCircle className="w-4 h-4 text-orange-600" />
@@ -101,7 +127,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({
             <button
               type="button"
               onClick={() => onCopyClipboard(singleItem)}
-              className="px-3.5 py-2 rounded-xl bg-[#FAF8F5] hover:bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
             >
               {copiedId === singleItem.id ? (
                 <Check className="w-4 h-4 text-emerald-600" />
@@ -113,10 +139,10 @@ export const ExportBar: React.FC<ExportBarProps> = ({
             <a
               href={singleItem.processedUrl}
               download={singleItem.outputFileName || singleItem.file.name}
-              className="px-4 py-2 rounded-xl bg-stone-900 text-white hover:bg-orange-600 text-xs font-semibold flex items-center gap-1.5 shadow-sm transition"
+              className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center gap-2 shadow-md transition"
             >
               <Download className="w-4 h-4" />
-              Télécharger l’image
+              Télécharger l’image ({formatBytes(singleItem.processedSize || 0)})
             </a>
           </>
         ) : (
@@ -124,7 +150,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({
             <button
               type="button"
               onClick={onExportToLocalFolder}
-              className="px-3.5 py-2 rounded-xl bg-[#FAF8F5] hover:bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
             >
               <FolderCheck className="w-4 h-4 text-stone-600" />
               Vers un Dossier
@@ -132,10 +158,10 @@ export const ExportBar: React.FC<ExportBarProps> = ({
             <button
               type="button"
               onClick={onDownloadZip}
-              className="px-4 py-2 rounded-xl bg-stone-900 text-white hover:bg-stone-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+              className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center gap-2 shadow-md transition cursor-pointer"
             >
               <Archive className="w-4 h-4" />
-              Télécharger tout (.ZIP)
+              Télécharger tout (.ZIP • {formatBytes(totalProcessedBytes)})
             </button>
           </>
         )}

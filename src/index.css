@@ -35,6 +35,12 @@
   .drag-handle.dragging {
     cursor: grabbing;
   }
+
+  /* Strictly apply to off-screen gallery cards (idx >= 6) */
+  .penl-card-deferred {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 252px;
+  }
 }
 
 dialog::backdrop {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   ImageItem,
   PipelineConfig,
@@ -6,7 +6,10 @@ import {
   ResizeMode,
   CropPreset,
   ToolId,
+  WatermarkPosition,
+  LiveSizeEstimate,
 } from '../types';
+import { formatBytes } from '../utils/fileExtractor';
 import {
   Maximize2,
   Lock,
@@ -24,6 +27,8 @@ import {
   FlipVertical,
   Laptop,
   EyeOff,
+  Stamp,
+  Upload,
   Loader2,
   Sparkles,
   Sun,
@@ -39,9 +44,11 @@ interface ToolControlBarProps {
   hasStaleItems: boolean;
   avifSupported: boolean;
   checkerboardDark: boolean;
+  liveEstimate: LiveSizeEstimate | null;
   onToggleCheckerboardDark: () => void;
   onUpdateConfig: (partial: Partial<PipelineConfig>) => void;
   onProcessAll: () => void;
+  onProcessAndDownload: () => void;
   onVeolDownload: () => void;
   onInspectFirst: () => void;
 }
@@ -55,12 +62,15 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
   hasStaleItems,
   avifSupported,
   checkerboardDark,
+  liveEstimate,
   onToggleCheckerboardDark,
   onUpdateConfig,
   onProcessAll,
+  onProcessAndDownload,
   onVeolDownload,
   onInspectFirst,
 }) => {
+  const watermarkLogoInputRef = useRef<HTMLInputElement>(null);
   const isVeolTool = selectedTool === 'veol-thumb' || selectedTool === 'veol-banner';
   const firstItem = items[0];
   const previewHeightForWidthOnly =
@@ -111,9 +121,12 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
                 {config.resizeMode === 'width-only' && (
                   <>
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <label className="text-xs font-semibold text-stone-700">Largeur cible :</label>
+                      <label htmlFor="resize-target-width" className="text-xs font-semibold text-stone-700">
+                        Largeur cible :
+                      </label>
                       <div className="flex items-center">
                         <input
+                          id="resize-target-width"
                           type="number"
                           min={16}
                           max={16000}
@@ -157,8 +170,11 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
                 {config.resizeMode === 'max-side' && (
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-stone-700">Côté le plus long :</span>
+                      <label htmlFor="resize-max-side" className="text-xs font-semibold text-stone-700">
+                        Côté le plus long :
+                      </label>
                       <input
+                        id="resize-max-side"
                         type="number"
                         value={config.maxSidePx}
                         onChange={(e) => onUpdateConfig({ maxSidePx: Number(e.target.value) })}
@@ -246,6 +262,8 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-3">
                       <input
+                        id="resize-quality-range"
+                        aria-label="Qualité de compression"
                         type="range"
                         min={15}
                         max={100}
@@ -343,10 +361,16 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
               isProcessing={isBatchProcessing}
               status={batchStatus}
               stale={hasStaleItems}
-              label="Redimensionner & Compresser"
-              onClick={onProcessAll}
+              label="Compresser & Télécharger"
+              previewLabel="Aperçu seul"
+              onClick={onProcessAndDownload}
+              onPreview={onProcessAll}
             />
           </div>
+
+          {items.length > 0 && liveEstimate && (
+            <LiveEstimatePill estimate={liveEstimate} />
+          )}
         </div>
       )}
 
@@ -614,6 +638,10 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
                 <span>Supprimer les métadonnées EXIF / GPS</span>
               </label>
             </div>
+
+            {items.length > 0 && liveEstimate && (
+              <LiveEstimatePill estimate={liveEstimate} />
+            )}
           </div>
 
           <ActionApplyButton
@@ -621,8 +649,10 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
             isProcessing={isBatchProcessing}
             status={batchStatus}
             stale={hasStaleItems}
-            label="Convertir les fichiers"
-            onClick={onProcessAll}
+            label="Convertir & Télécharger"
+            previewLabel="Aperçu seul"
+            onClick={onProcessAndDownload}
+            onPreview={onProcessAll}
           />
         </div>
       )}
@@ -751,8 +781,10 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
             isProcessing={isBatchProcessing}
             status={batchStatus}
             stale={hasStaleItems}
-            label="Retirer le fond (PNG)"
-            onClick={onProcessAll}
+            label="Détourer & Télécharger"
+            previewLabel="Aperçu seul"
+            onClick={onProcessAndDownload}
+            onPreview={onProcessAll}
           />
         </div>
       )}
@@ -871,8 +903,10 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
             isProcessing={isBatchProcessing}
             status={batchStatus}
             stale={hasStaleItems}
-            label="Actualiser le logo"
-            onClick={onProcessAll}
+            label="Télécharger en blanc"
+            previewLabel="Actualiser"
+            onClick={onProcessAndDownload}
+            onPreview={onProcessAll}
           />
         </div>
       )}
@@ -1159,8 +1193,10 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
               isProcessing={isBatchProcessing}
               status={batchStatus}
               stale={hasStaleItems}
-              label="Appliquer le cadrage"
-              onClick={onProcessAll}
+              label="Recadrer & Télécharger"
+              previewLabel="Aperçu seul"
+              onClick={onProcessAndDownload}
+              onPreview={onProcessAll}
             />
           </div>
         </div>
@@ -1226,9 +1262,304 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
             isProcessing={isBatchProcessing}
             status={batchStatus}
             stale={hasStaleItems}
-            label="Générer les fichiers"
-            onClick={onProcessAll}
+            label="Renommer & Télécharger"
+            previewLabel="Aperçu seul"
+            onClick={onProcessAndDownload}
+            onPreview={onProcessAll}
           />
+        </div>
+      )}
+
+      {/* WATERMARK / LOGO OVERLAY */}
+      {selectedTool === 'watermark' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1.5 mr-1">
+                <Stamp className="w-3.5 h-3.5 text-sky-600" />
+                Type :
+              </span>
+              {[
+                { id: 'text', label: 'Texte' },
+                { id: 'image', label: 'Logo PNG / SVG' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateConfig({
+                      watermarkEnabled: true,
+                      watermarkMode: m.id as 'text' | 'image',
+                    })
+                  }
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    config.watermarkMode === m.id
+                      ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                      : 'bg-[#FAF8F5] text-stone-700 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="font-mono font-semibold text-stone-500 mr-1">FORMAT :</span>
+              {[
+                { id: 'image/jpeg', label: 'JPG' },
+                { id: 'image/png', label: 'PNG' },
+                { id: 'image/webp', label: 'WebP' },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => onUpdateConfig({ outputFormat: f.id as OutputFormat })}
+                  className={`px-2.5 py-1 rounded-lg font-medium border transition cursor-pointer ${
+                    config.outputFormat === f.id
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-[#FAF8F5] border-stone-200 text-stone-700 hover:bg-stone-100'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#FAF8F5] border border-stone-200/90 p-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Source (text or logo) */}
+            <div className="lg:col-span-5 space-y-3">
+              {config.watermarkMode === 'text' ? (
+                <>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="watermark-text-input"
+                      className="block font-mono text-[11px] font-bold uppercase tracking-wider text-stone-500"
+                    >
+                      Texte du filigrane
+                    </label>
+                    <input
+                      id="watermark-text-input"
+                      type="text"
+                      value={config.watermarkText}
+                      onChange={(e) => onUpdateConfig({ watermarkText: e.target.value })}
+                      placeholder="© Mon Nom / Confidentiel"
+                      className="w-full rounded-xl bg-white border border-stone-300 px-3 py-2 text-xs font-semibold text-stone-900 focus:border-orange-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-stone-500">Couleur :</span>
+                    {[
+                      { hex: '#ffffff', label: 'Blanc', dot: 'bg-white border-stone-400' },
+                      { hex: '#1c1917', label: 'Noir', dot: 'bg-stone-900 border-stone-900' },
+                      { hex: '#ea580c', label: 'Orange', dot: 'bg-orange-600 border-orange-600' },
+                    ].map((c) => (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        onClick={() => onUpdateConfig({ watermarkColor: c.hex })}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                          config.watermarkColor.toLowerCase() === c.hex
+                            ? 'bg-stone-900 text-white border-stone-900'
+                            : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full border ${c.dot}`} />
+                        {c.label}
+                      </button>
+                    ))}
+                    <input
+                      type="color"
+                      aria-label="Couleur personnalisée du filigrane"
+                      value={config.watermarkColor || '#ffffff'}
+                      onChange={(e) => onUpdateConfig({ watermarkColor: e.target.value })}
+                      className="w-7 h-6 rounded border border-stone-300 bg-white cursor-pointer"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <span className="block font-mono text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                    Fichier logo (PNG transparent, SVG, WebP)
+                  </span>
+                  <input
+                    ref={watermarkLogoInputRef}
+                    type="file"
+                    accept="image/*,.svg"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      if (config.watermarkLogoUrl) {
+                        URL.revokeObjectURL(config.watermarkLogoUrl);
+                      }
+                      const logoUrl = URL.createObjectURL(f);
+                      onUpdateConfig({
+                        watermarkEnabled: true,
+                        watermarkMode: 'image',
+                        watermarkLogoUrl: logoUrl,
+                        watermarkLogoName: f.name,
+                      });
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => watermarkLogoInputRef.current?.click()}
+                      className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {config.watermarkLogoUrl ? 'Changer de logo' : 'Choisir un logo'}
+                    </button>
+                    {config.watermarkLogoUrl && (
+                      <div className="flex items-center gap-2 bg-checkerboard-dark px-2.5 py-1.5 rounded-lg border border-stone-300 min-w-0">
+                        <img
+                          src={config.watermarkLogoUrl}
+                          alt="Aperçu du logo"
+                          className="h-6 max-w-[72px] object-contain"
+                        />
+                        <span className="font-mono text-[10px] text-white truncate max-w-[120px]">
+                          {config.watermarkLogoName}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Sliders */}
+            <div className="lg:col-span-4 space-y-2.5 lg:border-l lg:border-stone-200/80 lg:pl-5">
+              <div className="flex items-center gap-2.5">
+                <label htmlFor="wm-opacity" className="text-xs font-semibold text-stone-700 w-20">
+                  Opacité
+                </label>
+                <input
+                  id="wm-opacity"
+                  type="range"
+                  min={10}
+                  max={100}
+                  value={config.watermarkOpacity}
+                  onChange={(e) => onUpdateConfig({ watermarkOpacity: Number(e.target.value) })}
+                  className="flex-1 accent-stone-900"
+                />
+                <span className="font-mono text-xs font-bold text-stone-900 w-10 text-right">
+                  {config.watermarkOpacity}%
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <label htmlFor="wm-size" className="text-xs font-semibold text-stone-700 w-20">
+                  Taille
+                </label>
+                <input
+                  id="wm-size"
+                  type="range"
+                  min={5}
+                  max={50}
+                  value={config.watermarkSizePct}
+                  onChange={(e) => onUpdateConfig({ watermarkSizePct: Number(e.target.value) })}
+                  className="flex-1 accent-stone-900"
+                />
+                <span className="font-mono text-xs font-bold text-stone-900 w-10 text-right">
+                  {config.watermarkSizePct}%
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <label htmlFor="wm-margin" className="text-xs font-semibold text-stone-700 w-20">
+                  Marge
+                </label>
+                <input
+                  id="wm-margin"
+                  type="range"
+                  min={0}
+                  max={15}
+                  value={config.watermarkMarginPct}
+                  onChange={(e) => onUpdateConfig({ watermarkMarginPct: Number(e.target.value) })}
+                  className="flex-1 accent-stone-900"
+                />
+                <span className="font-mono text-xs font-bold text-stone-900 w-10 text-right">
+                  {config.watermarkMarginPct}%
+                </span>
+              </div>
+            </div>
+
+            {/* Position 3x3 + Tile */}
+            <div className="lg:col-span-3 space-y-2 lg:border-l lg:border-stone-200/80 lg:pl-5">
+              <span className="block font-mono text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                Position
+              </span>
+              <div className="flex items-center gap-3">
+                <div className="grid grid-cols-3 gap-1 w-24">
+                  {(
+                    [
+                      'top-left',
+                      'top-center',
+                      'top-right',
+                      'center-left',
+                      'center',
+                      'center-right',
+                      'bottom-left',
+                      'bottom-center',
+                      'bottom-right',
+                    ] as WatermarkPosition[]
+                  ).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => onUpdateConfig({ watermarkPosition: p })}
+                      aria-label={`Position ${p}`}
+                      className={`h-6 rounded-md border flex items-center justify-center cursor-pointer transition ${
+                        config.watermarkPosition === p
+                          ? 'bg-stone-900 border-stone-900'
+                          : 'bg-white border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          config.watermarkPosition === p ? 'bg-orange-400' : 'bg-stone-400'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpdateConfig({ watermarkPosition: 'tile' })}
+                  className={`flex-1 px-2.5 py-2 rounded-xl border text-[11px] font-semibold leading-tight transition cursor-pointer ${
+                    config.watermarkPosition === 'tile'
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  Mosaïque diagonale
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+            <label className="flex items-center gap-2 text-xs text-stone-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={config.stripMetadata}
+                onChange={(e) => onUpdateConfig({ stripMetadata: e.target.checked })}
+                className="rounded accent-stone-900"
+              />
+              <span>Supprimer les métadonnées EXIF / GPS</span>
+            </label>
+
+            <ActionApplyButton
+              count={items.length}
+              isProcessing={isBatchProcessing}
+              status={batchStatus}
+              stale={hasStaleItems}
+              label="Appliquer & Télécharger"
+              previewLabel="Aperçu seul"
+              onClick={onProcessAndDownload}
+              onPreview={onProcessAll}
+            />
+          </div>
         </div>
       )}
 
@@ -1265,39 +1596,92 @@ export const ToolControlBar: React.FC<ToolControlBarProps> = ({
   );
 };
 
+const LiveEstimatePill: React.FC<{ estimate: LiveSizeEstimate }> = ({ estimate }) => {
+  const isGain = estimate.savedPercent > 0;
+  const isGrow = estimate.savedPercent < 0;
+
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white border border-stone-200 px-3.5 py-2 text-[11px] font-mono text-stone-600"
+      aria-live="polite"
+    >
+      <div className="flex items-center gap-2 flex-wrap">
+        {estimate.loading ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-600 shrink-0" />
+        ) : (
+          <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" aria-hidden="true" />
+        )}
+        <span className="font-semibold text-stone-500">Estimation live (1re image) :</span>
+        <span>{formatBytes(estimate.originalSize)}</span>
+        <span className="text-stone-400">→</span>
+        <strong className="text-stone-900">~{formatBytes(estimate.estimatedSize)}</strong>
+        <span className="text-stone-400">
+          ({estimate.estimatedWidth}×{estimate.estimatedHeight} px • {estimate.formatLabel})
+        </span>
+      </div>
+      {isGain && (
+        <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+          -{estimate.savedPercent}%
+        </span>
+      )}
+      {isGrow && (
+        <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+          +{Math.abs(estimate.savedPercent)}%
+        </span>
+      )}
+    </div>
+  );
+};
+
 const ActionApplyButton: React.FC<{
   count: number;
   isProcessing: boolean;
   status: string;
   stale?: boolean;
   label: string;
+  previewLabel?: string;
   icon?: React.ReactNode;
   onClick: () => void;
-}> = ({ count, isProcessing, status, stale, label, icon, onClick }) => (
-  <button
-    type="button"
-    disabled={count === 0 || isProcessing}
-    onClick={onClick}
-    className="relative shrink-0 px-5 py-3 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:bg-stone-200 disabled:text-stone-400 text-white font-semibold text-xs shadow-tactile flex items-center justify-center gap-2 transition cursor-pointer disabled:cursor-not-allowed"
-  >
-    {stale && !isProcessing && count > 0 && (
-      <span
-        className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-amber-400 ring-2 ring-white"
-        title="Paramètres modifiés — cliquez pour actualiser le rendu"
-      />
+  onPreview?: () => void;
+}> = ({ count, isProcessing, status, stale, label, previewLabel, icon, onClick, onPreview }) => (
+  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+    {onPreview && (
+      <button
+        type="button"
+        disabled={count === 0 || isProcessing}
+        onClick={onPreview}
+        title="Générer l’aperçu sans lancer le téléchargement (Cmd/Ctrl+Entrée)"
+        className="relative px-3.5 py-3 rounded-xl bg-white hover:bg-stone-100 disabled:bg-stone-100 disabled:text-stone-400 text-stone-700 border border-stone-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:cursor-not-allowed"
+      >
+        {stale && !isProcessing && count > 0 && (
+          <span
+            className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-white"
+            title="Paramètres modifiés — cliquez pour actualiser l’aperçu"
+          />
+        )}
+        <Sparkles className="w-3.5 h-3.5 text-stone-500" />
+        <span>{stale && count > 0 ? 'Actualiser' : previewLabel || 'Aperçu'}</span>
+      </button>
     )}
-    {isProcessing ? (
-      <>
-        <Loader2 className="w-4 h-4 animate-spin" />
-        <span className="font-mono">{status}</span>
-      </>
-    ) : (
-      <>
-        {icon || <Sparkles className="w-4 h-4" />}
-        <span>
-          {stale && count > 0 ? 'Actualiser' : label} {count > 1 ? `(${count})` : ''}
-        </span>
-      </>
-    )}
-  </button>
+    <button
+      type="button"
+      disabled={count === 0 || isProcessing}
+      onClick={onClick}
+      className="relative shrink-0 px-5 py-3 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:bg-stone-200 disabled:text-stone-400 text-white font-bold text-xs shadow-tactile flex items-center justify-center gap-2 transition cursor-pointer disabled:cursor-not-allowed"
+    >
+      {isProcessing ? (
+        <>
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span className="font-mono">{status}</span>
+        </>
+      ) : (
+        <>
+          {icon || (onPreview ? <Download className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />)}
+          <span>
+            {label} {count > 1 ? `(${count} • .ZIP)` : ''}
+          </span>
+        </>
+      )}
+    </button>
+  </div>
 );

@@ -2,7 +2,6 @@ import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { ImageItem, ToolId } from '../types';
 import { INTERNAL_TOOLS } from '../data/tools';
 import { enforce72DpiOnPngBlob, finalizeJpegBlob } from '../utils/exifAndDpi';
-import JSZip from 'jszip';
 import {
   Smartphone,
   Laptop,
@@ -51,7 +50,26 @@ export const MockupStudio: React.FC<MockupStudioProps> = ({ items, onChainFiles,
   const [showChainMenu, setShowChainMenu] = useState(false);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const chainRef = useRef<HTMLDivElement>(null);
   const loadedImageRef = useRef<{ url: string; img: HTMLImageElement } | null>(null);
+
+  useEffect(() => {
+    if (!showChainMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (chainRef.current && !chainRef.current.contains(e.target as Node)) {
+        setShowChainMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowChainMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showChainMenu]);
   const dragStartRef = useRef<{
     clientX: number;
     clientY: number;
@@ -612,6 +630,7 @@ export const MockupStudio: React.FC<MockupStudioProps> = ({ items, onChainFiles,
     if (items.length === 0 || isDownloading) return;
     setIsDownloading(true);
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       for (let i = 0; i < items.length; i++) {
         setBatchLabel(`${i + 1}/${items.length}`);
@@ -890,9 +909,10 @@ export const MockupStudio: React.FC<MockupStudioProps> = ({ items, onChainFiles,
           {/* Export Buttons */}
           <div className="flex flex-wrap items-center gap-2">
             {onChainFiles && (
-              <div className="relative">
+              <div ref={chainRef} className="relative">
                 <button
                   type="button"
+                  aria-expanded={showChainMenu}
                   disabled={isDownloading}
                   onClick={() => setShowChainMenu((s) => !s)}
                   className="px-3 py-2 rounded-xl bg-[#FAF8F5] hover:bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"

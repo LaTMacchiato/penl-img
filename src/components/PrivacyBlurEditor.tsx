@@ -10,7 +10,6 @@ import {
 } from '../types';
 import { applyBlurRegionsToCanvas, processSingleImage } from '../utils/imageProcessor';
 import { INTERNAL_TOOLS } from '../data/tools';
-import JSZip from 'jszip';
 import {
   EyeOff,
   Grid,
@@ -54,7 +53,26 @@ export const PrivacyBlurEditor: React.FC<PrivacyBlurEditorProps> = ({
   const [showChainMenu, setShowChainMenu] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const chainRef = useRef<HTMLDivElement>(null);
   const loadedImageRef = useRef<{ url: string; img: HTMLImageElement } | null>(null);
+
+  useEffect(() => {
+    if (!showChainMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (chainRef.current && !chainRef.current.contains(e.target as Node)) {
+        setShowChainMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowChainMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showChainMenu]);
   const draftRegionRef = useRef<BlurRegion | null>(null);
   const interactionRef = useRef<{
     type: 'draw' | 'move';
@@ -278,6 +296,7 @@ export const PrivacyBlurEditor: React.FC<PrivacyBlurEditorProps> = ({
     if (items.length === 0 || isExporting) return;
     setIsExporting(true);
     try {
+      const { default: JSZip } = await import('jszip');
       const zip = new JSZip();
       for (let i = 0; i < items.length; i++) {
         const res = await processSingleImage(items[i], i, config);
@@ -499,9 +518,10 @@ export const PrivacyBlurEditor: React.FC<PrivacyBlurEditorProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Chain to another tool */}
-            <div className="relative">
+            <div ref={chainRef} className="relative">
               <button
                 type="button"
+                aria-expanded={showChainMenu}
                 disabled={isExporting}
                 onClick={() => setShowChainMenu((s) => !s)}
                 className="px-3 py-2 rounded-xl bg-[#FAF8F5] hover:bg-stone-100 text-stone-800 border border-stone-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"

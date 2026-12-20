@@ -1,5 +1,3 @@
-import { heicTo } from 'heic-to/csp';
-
 /**
  * Multi-engine client-side HEIC / HEIF / HIF decoder designed for modern Apple iOS 18+
  * and iPhone 15 / 16 / 17 Pro containers (12MP, 24MP, 48MP HEIF Max, HDR Gain Map `tmap`,
@@ -911,6 +909,8 @@ export async function decodeHeifFileToJpeg(
   const sanitizedBlob = rawBuffer ? new Blob([rawBuffer], { type: file.type || 'image/heic' }) : file;
   let primaryErr: unknown = null;
   try {
+    onStage?.('Chargement du module libheif local…');
+    const { heicTo } = await import('heic-to/csp');
     onStage?.('Décodage logiciel local (libheif WASM)…');
     const bitmap = await withTimeout(
       heicTo({

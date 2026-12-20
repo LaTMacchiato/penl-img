@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ImageItem, PipelineConfig, CustomCropBox } from '../types';
 import { formatBytes } from '../utils/fileExtractor';
+import { parseImageExif, ExifInfo } from '../utils/exifAndDpi';
 import {
   X,
   Pipette,
@@ -16,6 +17,10 @@ import {
   ChevronRight,
   Sun,
   Moon,
+  Info,
+  MapPin,
+  ShieldCheck,
+  Camera,
 } from 'lucide-react';
 
 interface InspectorModalProps {
@@ -56,10 +61,12 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLDivElement>(null);
 
-  const [mode, setMode] = useState<'compare' | 'pick-color' | 'crop'>('compare');
+  const [mode, setMode] = useState<'compare' | 'pick-color' | 'crop' | 'exif'>('compare');
   const [splitPercent, setSplitPercent] = useState(50);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [darkBg, setDarkBg] = useState(activeToolId === 'logo-white');
+  const [originalExif, setOriginalExif] = useState<ExifInfo | null>(null);
+  const [processedExif, setProcessedExif] = useState<ExifInfo | null>(null);
 
   const [isDrawingCrop, setIsDrawingCrop] = useState(false);
   const [cropStart, setCropStart] = useState<{ x: number; y: number } | null>(null);
@@ -68,6 +75,29 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
   useEffect(() => {
     setDarkBg(activeToolId === 'logo-white');
   }, [activeToolId]);
+
+  // Parse EXIF / GPS locally in browser memory whenever inspected item or output changes
+  useEffect(() => {
+    if (!item) {
+      setOriginalExif(null);
+      setProcessedExif(null);
+      return;
+    }
+    let cancelled = false;
+    parseImageExif(item.file).then((info) => {
+      if (!cancelled) setOriginalExif(info);
+    });
+    if (item.processedBlob) {
+      parseImageExif(item.processedBlob).then((info) => {
+        if (!cancelled) setProcessedExif(info);
+      });
+    } else {
+      setProcessedExif(null);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [item?.id, item?.file, item?.processedBlob]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -365,6 +395,26 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
 
             <button
               type="button"
+              onClick={() => setMode('exif')}
+              className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition border cursor-pointer ${
+                mode === 'exif'
+                  ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                  : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+              }`}
+              title="Inspecter les métadonnées EXIF, appareil et localisation GPS"
+            >
+              <Info className="w-3.5 h-3.5" />
+              EXIF / GPS
+              {originalExif?.gps && (!processedExif || processedExif.gps) && (
+                <span
+                  className="w-2 h-2 rounded-full bg-amber-500"
+                  title="Coordonnées GPS détectées dans l'image originale"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setDarkBg((d) => !d)}
               className="p-1.5 rounded-xl bg-white text-stone-700 border border-stone-200 hover:bg-stone-100 transition cursor-pointer"
               title={darkBg ? 'Passer sur damier clair' : 'Passer sur damier sombre'}
@@ -448,6 +498,149 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
         )}
 
         {/* Main Viewport */}
+        {mode === 'exif' ? (
+          <div className="flex-1 overflow-y-auto p-6 bg-[#FAF8F5] space-y-5">
+            {/* Privacy / GPS status banner */}
+            {originalExif?.gps && (!processedExif || processedExif.gps) ? (
+              <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-amber-950 font-semibold text-sm">
+                    <MapPin className="w-4 h-4 text-amber-600" />
+                    Coordonnées GPS détectées dans le fichier
+                  </div>
+                  <p className="font-mono text-xs text-amber-900">
+                    {originalExif.gps.latitudeFormatted}, {originalExif.gps.longitudeFormatted}{' '}
+                    <span className="text-amber-700">
+                      ({originalExif.gps.latitude.toFixed(5)}, {originalExif.gps.longitude.toFixed(5)})
+                    </span>
+                    {originalExif.gps.altitudeMeters !== undefined && (
+                      <span> • Alt. {originalExif.gps.altitudeMeters} m</span>
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={item.status === 'processing'}
+                  onClick={async () => {
+                    const nextCfg: PipelineConfig = { ...config, stripMetadata: true };
+                    onUpdateConfig({ stripMetadata: true });
+                    await onProcessSingle(item, itemIndex, nextCfg);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-orange-600 text-white text-xs font-semibold transition cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  Supprimer EXIF &amp; GPS et retraiter
+                </button>
+              </div>
+            ) : processedExif && !processedExif.hasExif ? (
+              <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 flex items-center gap-2.5 text-emerald-950 text-xs sm:text-sm font-medium">
+                <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span>
+                  Sortie nettoyée — aucune métadonnée EXIF ni coordonnée GPS dans le fichier exporté.
+                </span>
+              </div>
+            ) : null}
+
+            {/* Original vs Output summary */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-2">
+                <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-stone-400">
+                  Fichier original
+                </div>
+                <div className="text-sm font-semibold text-stone-900">
+                  {originalExif?.hasExif
+                    ? 'Métadonnées EXIF présentes'
+                    : 'Aucune métadonnée EXIF détectée'}
+                </div>
+                <div className="font-mono text-xs text-stone-500">
+                  {originalExif?.format || '—'} • {item.originalWidth}×{item.originalHeight} px •{' '}
+                  {formatBytes(item.originalSize)}
+                  {originalExif?.dpiX ? ` • ${originalExif.dpiX} ppp` : ''}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-2">
+                <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-stone-400">
+                  Fichier exporté
+                </div>
+                {processedExif ? (
+                  <>
+                    <div className="text-sm font-semibold text-stone-900">
+                      {processedExif.hasExif
+                        ? 'Métadonnées EXIF conservées'
+                        : 'Nettoyé (0 EXIF / 0 GPS)'}
+                    </div>
+                    <div className="font-mono text-xs text-stone-500">
+                      {processedExif.format} • {item.processedWidth}×{item.processedHeight} px •{' '}
+                      {formatBytes(item.processedSize || 0)}
+                      {processedExif.dpiX ? ` • ${processedExif.dpiX} ppp` : ''}
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-xs text-stone-500">
+                    Pas encore généré. Cliquez sur « Actualiser » pour vérifier le fichier de sortie.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Detailed metadata grid */}
+            <div className="bg-white rounded-2xl border border-stone-200 p-5 space-y-4">
+              <div className="flex items-center gap-2 text-sm font-bold text-stone-900">
+                <Camera className="w-4 h-4 text-orange-600" />
+                Détails techniques lus en local (original)
+              </div>
+
+              {originalExif?.hasExif ? (
+                <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                  {[
+                    {
+                      label: 'Appareil / Marque',
+                      value: [originalExif.make, originalExif.model].filter(Boolean).join(' '),
+                    },
+                    { label: 'Objectif', value: originalExif.lensModel },
+                    { label: 'Date de prise de vue', value: originalExif.dateTime },
+                    { label: 'Exposition', value: originalExif.exposureTime },
+                    { label: 'Ouverture', value: originalExif.fNumber },
+                    { label: 'Sensibilité ISO', value: originalExif.iso ? `ISO ${originalExif.iso}` : undefined },
+                    { label: 'Focale', value: originalExif.focalLength },
+                    { label: 'Orientation EXIF', value: originalExif.orientationLabel },
+                    {
+                      label: 'Résolution (DPI)',
+                      value: originalExif.dpiX ? `${originalExif.dpiX} × ${originalExif.dpiY || originalExif.dpiX} ppp` : undefined,
+                    },
+                    { label: 'Logiciel', value: originalExif.software },
+                    { label: 'Auteur', value: originalExif.artist },
+                    { label: 'Copyright', value: originalExif.copyright },
+                    {
+                      label: 'GPS',
+                      value: originalExif.gps
+                        ? `${originalExif.gps.latitudeFormatted}, ${originalExif.gps.longitudeFormatted}`
+                        : 'Absent',
+                    },
+                  ]
+                    .filter((row) => Boolean(row.value))
+                    .map((row) => (
+                      <div
+                        key={row.label}
+                        className="rounded-xl bg-[#FAF8F5] border border-stone-200/80 px-3.5 py-2.5"
+                      >
+                        <dt className="font-mono text-[10px] uppercase tracking-wider text-stone-400">
+                          {row.label}
+                        </dt>
+                        <dd className="font-mono text-xs font-semibold text-stone-800 mt-0.5 break-words">
+                          {row.value}
+                        </dd>
+                      </div>
+                    ))}
+                </dl>
+              ) : (
+                <p className="text-xs text-stone-500">
+                  Ce fichier ne contient aucun segment EXIF lisible (cas courant pour les PNG, WebP, SVG, captures d’écran ou photos déjà nettoyées).
+                </p>
+              )}
+            </div>
+          </div>
+        ) : (
         <div
           className={`flex-1 relative flex items-center justify-center p-6 ${
             darkBg ? 'bg-checkerboard-dark' : 'bg-checkerboard-light'
@@ -526,6 +719,7 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
             )}
           </div>
         </div>
+        )}
 
         {/* Footer Bar */}
         <div className="px-6 py-3.5 bg-[#FAF8F5] border-t border-stone-200 flex flex-wrap items-center justify-between gap-3 text-xs text-stone-500">

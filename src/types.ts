@@ -7,6 +7,7 @@ export type ToolId =
   | 'crop'
   | 'rename'
   | 'mockup'
+  | 'watermark'
   | 'qrcode'
   | 'veol-thumb'
   | 'veol-banner'
@@ -36,6 +37,30 @@ export type BgRemoveMode = 'none' | 'color-key';
 
 export type BlurEffectMode = 'blur' | 'pixelate' | 'solid';
 export type BlurShape = 'rect' | 'ellipse';
+
+export type WatermarkMode = 'text' | 'image';
+export type WatermarkPosition =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'center-left'
+  | 'center'
+  | 'center-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right'
+  | 'tile';
+
+export interface LiveSizeEstimate {
+  loading: boolean;
+  itemId: string;
+  originalSize: number;
+  estimatedSize: number;
+  estimatedWidth: number;
+  estimatedHeight: number;
+  savedPercent: number;
+  formatLabel: string;
+}
 
 export interface BlurRegion {
   id: string;
@@ -99,6 +124,18 @@ export interface PipelineConfig {
   blurDefaultIntensity: number;
   blurDefaultShape: BlurShape;
 
+  // 4d. Watermark / Logo overlay
+  watermarkEnabled: boolean;
+  watermarkMode: WatermarkMode;
+  watermarkText: string;
+  watermarkColor: string;
+  watermarkOpacity: number; // 5..100
+  watermarkSizePct: number; // 5..50
+  watermarkMarginPct: number; // 0..15
+  watermarkPosition: WatermarkPosition;
+  watermarkLogoUrl?: string;
+  watermarkLogoName?: string;
+
   // 5. Batch Rename & Folder Structure
   renamePrefix: string;
   renameSuffix: string;
@@ -112,6 +149,7 @@ export interface ImageItem {
   file: File;
   relativePath: string;
   originalUrl: string;
+  thumbnailUrl?: string;
   originalWidth: number;
   originalHeight: number;
   originalSize: number;
@@ -131,6 +169,7 @@ export interface ImageItem {
   errorMsg?: string;
   processedBlob?: Blob;
   processedUrl?: string;
+  processedThumbUrl?: string;
   processedWidth?: number;
   processedHeight?: number;
   processedSize?: number;

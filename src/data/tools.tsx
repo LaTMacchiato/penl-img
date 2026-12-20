@@ -9,6 +9,7 @@ import {
   Crop,
   FolderPen,
   Laptop,
+  Stamp,
   QrCode,
   LayoutTemplate,
   RectangleHorizontal,
@@ -164,7 +165,7 @@ export const MAIN_TOOLS: ToolCardDef[] = [
   },
   {
     id: 'mockup',
-    shortLabel: 'Mockups v2',
+    shortLabel: 'Mockups',
     category: 'studio',
     badge: '08 / CONTEXTUALISATION',
     title: 'Mockup Studio',
@@ -174,6 +175,19 @@ export const MAIN_TOOLS: ToolCardDef[] = [
     accentText: 'text-cyan-600',
     accentBorder: 'group-hover:border-cyan-500/50',
     icon: <Laptop className="w-5 h-5" />,
+  },
+  {
+    id: 'watermark',
+    shortLabel: 'Filigrane',
+    category: 'studio',
+    badge: '09 / PROTECTION & MARQUE',
+    title: 'Filigrane & Logo',
+    subtitle:
+      'Apposez un logo (PNG/SVG) ou un texte discret en coin ou en mosaïque sur tout un lot.',
+    accentBg: 'bg-sky-500/10',
+    accentText: 'text-sky-600',
+    accentBorder: 'group-hover:border-sky-500/50',
+    icon: <Stamp className="w-5 h-5" />,
   },
   {
     id: 'qrcode',
@@ -231,6 +245,15 @@ export function getDefaultConfigForTool(tool: ToolId): PipelineConfig {
     blurDefaultMode: 'blur',
     blurDefaultIntensity: 18,
     blurDefaultShape: 'rect',
+
+    watermarkEnabled: false,
+    watermarkMode: 'text',
+    watermarkText: '© Penl.img',
+    watermarkColor: '#ffffff',
+    watermarkOpacity: 55,
+    watermarkSizePct: 18,
+    watermarkMarginPct: 4,
+    watermarkPosition: 'bottom-right',
 
     renamePrefix: '',
     renameSuffix: '',
@@ -335,6 +358,14 @@ export function getDefaultConfigForTool(tool: ToolId): PipelineConfig {
         ...base,
         outputFormat: 'image/png',
       };
+    case 'watermark':
+      return {
+        ...base,
+        watermarkEnabled: true,
+        outputFormat: 'image/jpeg',
+        quality: 90,
+        renameSuffix: '_filigrane',
+      };
     case 'qrcode':
     default:
       return base;
@@ -373,6 +404,13 @@ export function getDropzoneCopyForTool(
         subtitle:
           'PC portable, Smartphone, Tablette ou Fenêtre Navigateur • Export PNG/JPG/WebP, Copier ou ZIP par lot • Cmd+V supporté',
         primaryBtn: 'Sélectionner des captures',
+      };
+    case 'watermark':
+      return {
+        title: 'Glissez les images à marquer d’un filigrane ou d’un logo',
+        subtitle:
+          'Texte personnalisé ou logo PNG/SVG • Position 3×3 ou mosaïque diagonale • Traitement par lot 100 % local',
+        primaryBtn: 'Sélectionner des images',
       };
     default:
       return {
